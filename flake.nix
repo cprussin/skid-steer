@@ -84,6 +84,8 @@
             final.git
             final.rust-analyzer
             final.cargo
+            final.arduino-cli
+            final.python3
           ];
         };
       })

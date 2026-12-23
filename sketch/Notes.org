@@ -1,0 +1,5 @@
+* sudo arduino-cli config init
+* Edit /root/.arduino15/arduino-cli.yaml, under board_manager.additional_urls add https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+* sudo sh -c 'arduino-cli core install esp32:esp32 && arduino-cli lib install ESP32Servo && arduino-cli lib install PS4Controller'
+
+* sudo sh -c 'arduino-cli compile --fqbn esp32:esp32:esp32 && arduino-cli upload -p /dev/ttyUSB0 --fqbn esp32:esp32:esp32 && arduino-cli monitor -p /dev/ttyUSB0 --fqbn esp32:esp32:esp32 --config baudrate=115200'

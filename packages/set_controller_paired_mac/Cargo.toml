@@ -1,0 +1,12 @@
+[package]
+name = "set_controller_paired_mac"
+version = "0.0.1"
+edition = "2021"
+authors = ["Connor Prussin <connor@prussin.net>"]
+description = "A simple program which updates the MAC address for the device that a Sony DualShock 4 (2nd Generation) controller is paired to"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0.95"
+clap = { version = "4.5.27", features = ["derive"] }
+hidapi = "2.6.3"
