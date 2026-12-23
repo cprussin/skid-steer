@@ -1,0 +1,18 @@
+[package]
+name = "firmware"
+version = "0.0.1"
+edition = "2024"
+authors = ["Connor Prussin <connor@prussin.net>"]
+description = "The control loop the ESP32 runs, as a static library the ESP-IDF project links"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+test = true
+
+[dependencies]
+control = { path = "../control" }
+
+[lints]
+workspace = true

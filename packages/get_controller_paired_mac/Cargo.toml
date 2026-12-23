@@ -5,8 +5,12 @@ edition = "2021"
 authors = ["Connor Prussin <connor@prussin.net>"]
 description = "A simple program which reads and prints the MAC address for the device that a Sony DualShock 4 (2nd Generation) controller is paired to"
 license = "MIT"
+publish = false
 
 [dependencies]
 anyhow = "1.0.95"
 clap = { version = "4.5.27", features = ["derive"] }
 hidapi = "2.6.3"
+
+[lints]
+workspace = true
