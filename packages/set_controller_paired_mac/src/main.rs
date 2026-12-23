@@ -1,3 +1,5 @@
+//! Meant to change the MAC address a `DualShock` 4 is paired to. It only prints
+//! the address so far.
 use {anyhow::Context, clap::Parser, hidapi::HidApi};
 
 const VENDOR: u16 = 0x054c;

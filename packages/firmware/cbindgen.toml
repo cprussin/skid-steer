@@ -1,0 +1,4 @@
+language = "C"
+pragma_once = true
+style = "tag"
+autogen_warning = "// Generated from packages/firmware/src by cbindgen."

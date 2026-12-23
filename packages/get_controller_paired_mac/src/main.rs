@@ -1,3 +1,4 @@
+//! Prints the MAC address a `DualShock` 4 is paired to.
 use {anyhow::Context, clap::Parser, hidapi::HidApi};
 
 const VENDOR: u16 = 0x054c;

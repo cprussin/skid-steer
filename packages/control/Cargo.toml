@@ -1,0 +1,14 @@
+[package]
+name = "control"
+version = "0.0.1"
+edition = "2024"
+authors = ["Connor Prussin <connor@prussin.net>"]
+description = "The skid steer's control logic: controller state in, motor and light power out"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+proptest = "1.7.0"
+
+[lints]
+workspace = true
