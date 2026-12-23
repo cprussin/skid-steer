@@ -64,7 +64,7 @@
               dependencies = "cargo deny --all-features check";
               format = "cargo fmt --all --check";
               lint = "cargo clippy --workspace --all-targets --locked -- --deny warnings";
-              mutants = "cargo mutants --package control --package firmware --output target";
+              mutants = "cargo mutants --jobs 2 --package control --package firmware --output target";
               unit = "cargo test --workspace --locked";
               unused-dependencies = "cargo machete";
             };

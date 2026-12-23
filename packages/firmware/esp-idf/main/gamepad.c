@@ -97,9 +97,14 @@ static void on_controller_data(uni_hid_device_t* device,
         .connected = true,
         .axis_x = gamepad->axis_x,
         .axis_y = gamepad->axis_y,
-        .toggle_lights = (gamepad->buttons & BUTTON_B) != 0,    // Circle
-        .brighten_lights = (gamepad->buttons & BUTTON_Y) != 0,  // Triangle
-        .dim_lights = (gamepad->buttons & BUTTON_A) != 0,       // Cross
+        .axis_ry = gamepad->axis_ry,
+        .toggle_lights = (gamepad->buttons & BUTTON_B) != 0,         // Circle
+        .brighten_lights = (gamepad->buttons & BUTTON_Y) != 0,       // Triangle
+        .dim_lights = (gamepad->buttons & BUTTON_A) != 0,            // Cross
+        .raise_bucket = (gamepad->buttons & BUTTON_TRIGGER_R) != 0,  // R2
+        .lower_bucket = (gamepad->buttons & BUTTON_TRIGGER_L) != 0,  // L2
+        .raise_claw = (gamepad->buttons & BUTTON_SHOULDER_L) != 0,   // L1
+        .lower_claw = (gamepad->buttons & BUTTON_SHOULDER_R) != 0,   // R1
     });
     show_battery(device, controller->battery);
 }

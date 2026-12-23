@@ -1,4 +1,4 @@
-//! Turns a stick position into power for the two tracks.
+//! Turns stick positions into power for the tracks and the arm.
 
 /// Stick travel around the center, out of [`AXIS_MAX`], that counts as
 /// centered.
@@ -10,7 +10,7 @@ pub const AXIS_MAX: i32 = 512;
 /// Stick travel from the edge of the dead zone to full deflection.
 const TRAVEL: i32 = AXIS_MAX - DEAD_ZONE;
 
-/// A track or light at full power.
+/// A motor at full power.
 pub const FULL_POWER: i16 = 255;
 
 /// Signed power for each track. Positive drives forward.
@@ -53,8 +53,10 @@ impl Tracks {
     }
 }
 
-/// Scales an axis so power starts at 0 at the edge of the dead zone.
-fn power(axis: i32) -> i16 {
+/// Scales an axis to motor power, within ±[`FULL_POWER`]. Power starts at 0 at
+/// the edge of the dead zone.
+#[must_use]
+pub fn power(axis: i32) -> i16 {
     let past_dead_zone = axis
         .saturating_abs()
         .min(AXIS_MAX)

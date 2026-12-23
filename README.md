@@ -18,15 +18,21 @@ nix run github:cprussin/skid-steer#flash
 
 Hold Share and PS until the light bar flashes to pair.
 
-| Control    | Action                     |
-| ---------- | -------------------------- |
-| Left stick | Drive and turn             |
-| Circle     | Lights on or off           |
-| Triangle   | Lights brighter            |
-| Cross      | Lights dimmer              |
-| Light bar  | Battery, from green to red |
+| Control     | Action                     |
+| ----------- | -------------------------- |
+| Left stick  | Drive and turn             |
+| Right stick | Raise and lower the arm    |
+| R2, L2      | Move the bucket            |
+| L1, R1      | Move the claw              |
+| Circle      | Lights on or off           |
+| Triangle    | Lights brighter            |
+| Cross       | Lights dimmer              |
+| Light bar   | Battery, from green to red |
 
-Everything turns off when the controller disconnects or goes silent for 250 ms.
+The bucket and claw move to their starting angles at power-up.
+
+When the controller disconnects or goes silent for 250 ms, the motors and lights
+turn off and the bucket and claw hold still.
 If the control loop hangs, the watchdog resets the chip.
 
 ## Layout
@@ -37,8 +43,6 @@ If the control loop hangs, the watchdog resets the chip.
   [Bluepad32](https://github.com/ricardoquesada/bluepad32).
 - `packages/*_controller_paired_mac`: tools for a controller plugged in over
   USB.
-- `sketch`: the Arduino sketch this replaces, kept for its arm, bucket and claw
-  code.
 - `prints`: the printed parts.
 
 ## Develop it

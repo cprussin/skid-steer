@@ -7,3 +7,4 @@ pub mod battery;
 pub mod controller;
 pub mod drive;
 pub mod lights;
+pub mod servo;
