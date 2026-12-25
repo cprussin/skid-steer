@@ -20,7 +20,7 @@ pub const LOWER_STEPS: u8 = 38;
 pub const FALL_STEPS: u8 = 25;
 
 /// How many control steps the arm then lifts for, which sets its height.
-pub const LIFT_STEPS: u8 = 12;
+pub const LIFT_STEPS: u8 = 18;
 
 /// How many control steps are left once the arm starts to fall.
 const FALL_THEN_LIFT_STEPS: u8 = FALL_STEPS + LIFT_STEPS;
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn at_power_on_the_arm_lowers_falls_and_lifts_before_the_servos_move() {
         let mut controller = Controller::resetting();
-        for (steps, arm) in [(38, Some(-128)), (25, None), (12, Some(255))] {
+        for (steps, arm) in [(38, Some(-128)), (25, None), (18, Some(255))] {
             for _ in 0..steps {
                 assert_eq!(controller.step(0, None), resetting(arm));
             }
