@@ -12,6 +12,10 @@ pub const BUCKET_START: u16 = 140 * UNITS_PER_DEGREE;
 /// The claw's angle at power-up.
 pub const CLAW_START: u16 = 150 * UNITS_PER_DEGREE;
 
+/// How many control steps the arm lifts for at power-on: half a second. Nothing
+/// senses its position, so this sets how high it goes.
+pub const LIFT_STEPS: u8 = 25;
+
 /// How old the latest report may be before the skid steer stops. A `DualShock`
 /// 4 reports continuously, even when nothing changes.
 pub const REPORT_TIMEOUT_MS: u32 = 250;
@@ -44,10 +48,12 @@ pub struct Outputs {
     pub tracks: Tracks,
     /// Power for the arm. Positive raises it.
     pub arm: i16,
-    /// The bucket's angle, in [`UNITS_PER_DEGREE`].
-    pub bucket: u16,
-    /// The claw's angle, in [`UNITS_PER_DEGREE`].
-    pub claw: u16,
+    /// The bucket's angle, in [`UNITS_PER_DEGREE`], or `None` to leave it
+    /// unpowered.
+    pub bucket: Option<u16>,
+    /// The claw's angle, in [`UNITS_PER_DEGREE`], or `None` to leave it
+    /// unpowered.
+    pub claw: Option<u16>,
     /// Brightness of the auxiliary lights.
     pub lights: u8,
 }
@@ -55,6 +61,8 @@ pub struct Outputs {
 /// The state carried between control steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Controller {
+    /// Control steps left in the power-on lift.
+    lift_steps: u8,
     lights: Lights,
     bucket: Servo,
     claw: Servo,
@@ -63,6 +71,7 @@ pub struct Controller {
 impl Default for Controller {
     fn default() -> Self {
         Self {
+            lift_steps: 0,
             lights: Lights::default(),
             bucket: Servo::at(BUCKET_START),
             claw: Servo::at(CLAW_START),
@@ -71,12 +80,29 @@ impl Default for Controller {
 }
 
 impl Controller {
+    /// A controller that first lifts the arm, so the bucket clears the floor
+    /// before it moves to its starting angle. Moving the arm ends the lift.
+    #[must_use]
+    pub fn lifting() -> Self {
+        Self {
+            lift_steps: LIFT_STEPS,
+            ..Self::default()
+        }
+    }
+
     /// Computes the outputs at `now_ms`. `report` is `None` while no
     /// controller is connected. Without a fresh report the motors and lights are
-    /// off, and the servos hold their angles.
+    /// off, except for the power-on lift, and the servos hold their angles.
     pub fn step(&mut self, now_ms: u32, report: Option<Report>) -> Outputs {
         let fresh =
             report.filter(|report| now_ms.wrapping_sub(report.received_ms) <= REPORT_TIMEOUT_MS);
+        let stick = fresh.map_or(0, |report| drive::power(report.arm));
+        let lifting = self.lift_steps > 0 && stick == 0;
+        self.lift_steps = if lifting {
+            self.lift_steps.saturating_sub(1)
+        } else {
+            0
+        };
         self.lights = fresh.map_or_else(
             || self.lights.off(),
             |report| self.lights.update(report.lights),
@@ -91,9 +117,9 @@ impl Controller {
             tracks: fresh.map_or_else(Tracks::default, |report| {
                 Tracks::from_stick(report.stick_x, report.stick_y)
             }),
-            arm: fresh.map_or(0, |report| drive::power(report.arm)),
-            bucket: self.bucket.angle(),
-            claw: self.claw.angle(),
+            arm: if lifting { drive::FULL_POWER } else { stick },
+            bucket: (!lifting).then_some(self.bucket.angle()),
+            claw: (!lifting).then_some(self.claw.angle()),
             lights: self.lights.brightness(),
         }
     }
@@ -107,8 +133,8 @@ mod tests {
     const OFF: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
         arm: 0,
-        bucket: 8960,
-        claw: 9600,
+        bucket: Some(8960),
+        claw: Some(9600),
         lights: 0,
     };
 
@@ -159,7 +185,7 @@ mod tests {
     /// The bucket and claw angles after one step with `report`.
     fn angles(report: Report) -> (u16, u16) {
         let outputs = Controller::default().step(1000, Some(report));
-        (outputs.bucket, outputs.claw)
+        (outputs.bucket.unwrap(), outputs.claw.unwrap())
     }
 
     #[test]
@@ -216,12 +242,43 @@ mod tests {
         };
         controller.step(1000, Some(moving));
         let moved = Outputs {
-            bucket: 8705,
-            claw: 9345,
+            bucket: Some(8705),
+            claw: Some(9345),
             ..OFF
         };
         assert_eq!(controller.step(1251, Some(moving)), moved);
         assert_eq!(controller.step(1251, None), moved);
+    }
+
+    const LIFTING: Outputs = Outputs {
+        arm: 255,
+        bucket: None,
+        claw: None,
+        ..OFF
+    };
+
+    #[test]
+    fn at_power_on_the_arm_lifts_before_the_servos_move() {
+        let mut controller = Controller::lifting();
+        for _ in 0..25 {
+            assert_eq!(controller.step(0, None), LIFTING);
+        }
+        assert_eq!(controller.step(0, None), OFF);
+        assert_eq!(controller.step(0, None), OFF);
+    }
+
+    #[test]
+    fn moving_the_arm_ends_the_lift() {
+        let mut controller = Controller::lifting();
+        let lowering = Report {
+            arm: -512,
+            ..FORWARD
+        };
+        assert_eq!(controller.step(1000, Some(FORWARD)).arm, 255);
+        assert_eq!(controller.step(1251, Some(lowering)), LIFTING);
+        let outputs = controller.step(1000, Some(lowering));
+        assert_eq!((outputs.arm, outputs.bucket), (-255, Some(8960)));
+        assert_eq!(controller.step(1000, None), OFF);
     }
 
     #[test]
@@ -315,8 +372,8 @@ mod tests {
             }
             let now = last.received_ms.wrapping_add(age);
             let stopped = Outputs {
-                bucket: controller.bucket.angle(),
-                claw: controller.claw.angle(),
+                bucket: Some(controller.bucket.angle()),
+                claw: Some(controller.claw.angle()),
                 ..OFF
             };
             prop_assert_eq!(controller.step(now, Some(last)), stopped);

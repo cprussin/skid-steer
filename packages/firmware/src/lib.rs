@@ -61,9 +61,9 @@ pub struct Duties {
     pub arm_lower: u8,
     /// The auxiliary lights.
     pub lights: u8,
-    /// The bucket servo's pulse width.
+    /// The bucket servo's pulse width, or 0 to leave it unpowered.
     pub bucket_us: u32,
-    /// The claw servo's pulse width.
+    /// The claw servo's pulse width, or 0 to leave it unpowered.
     pub claw_us: u32,
 }
 
@@ -138,8 +138,8 @@ impl From<Outputs> for Duties {
             arm_raise,
             arm_lower,
             lights,
-            bucket_us: pulse_us(bucket),
-            claw_us: pulse_us(claw),
+            bucket_us: bucket.map_or(0, pulse_us),
+            claw_us: claw.map_or(0, pulse_us),
         }
     }
 }
@@ -182,10 +182,14 @@ pub struct Hardware {
     pub set_duties: extern "C" fn(&Duties),
 }
 
-/// Runs the skid steer. Never returns.
+/// Runs the skid steer. `lift_arm` raises the arm first. Never returns.
 #[unsafe(no_mangle)]
-pub extern "C" fn run_control_loop(hardware: &Hardware) -> ! {
-    let mut controller = Controller::default();
+pub extern "C" fn run_control_loop(hardware: &Hardware, lift_arm: bool) -> ! {
+    let mut controller = if lift_arm {
+        Controller::lifting()
+    } else {
+        Controller::default()
+    };
     loop {
         (hardware.wait_for_next_step)();
         let mut input = Input::default();
@@ -313,8 +317,8 @@ mod tests {
     const STOPPED: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
         arm: 0,
-        bucket: 0,
-        claw: 180 * UNITS_PER_DEGREE,
+        bucket: Some(0),
+        claw: Some(180 * UNITS_PER_DEGREE),
         lights: 0,
     };
 
@@ -330,6 +334,16 @@ mod tests {
                 ..Duties::default()
             }
         );
+    }
+
+    #[test]
+    fn an_unpowered_servo_has_no_pulse() {
+        let duties = Duties::from(Outputs {
+            bucket: None,
+            claw: None,
+            ..STOPPED
+        });
+        assert_eq!((duties.bucket_us, duties.claw_us), (0, 0));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 #include <control.h>
 #include <esp_err.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -22,11 +23,13 @@ static void wait_for_next_step(void) {
 static void control_task(void* argument) {
     (void)argument;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
-    run_control_loop(&(struct Hardware){
+    const struct Hardware hardware = {
         .wait_for_next_step = wait_for_next_step,
         .read_input = gamepad_read,
         .set_duties = outputs_set,
-    });
+    };
+    // A crash must not move the arm, or a crash loop would keep lifting it.
+    run_control_loop(&hardware, esp_reset_reason() == ESP_RST_POWERON);
 }
 
 // ESP-IDF calls this but declares it in no header.
