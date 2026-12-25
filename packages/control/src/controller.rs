@@ -3,14 +3,14 @@
 use crate::{
     drive::{self, Tracks},
     lights::{Buttons, Lights},
-    servo::{self, Servo},
+    servo::{Servo, UNITS_PER_DEGREE},
 };
 
-/// The bucket's angle at power-up, in degrees.
-pub const BUCKET_START: u8 = 140;
+/// The bucket's angle at power-up.
+pub const BUCKET_START: u16 = 140 * UNITS_PER_DEGREE;
 
-/// The claw's angle at power-up, in degrees.
-pub const CLAW_START: u8 = 150;
+/// The claw's angle at power-up.
+pub const CLAW_START: u16 = 150 * UNITS_PER_DEGREE;
 
 /// How old the latest report may be before the skid steer stops. A `DualShock`
 /// 4 reports continuously, even when nothing changes.
@@ -28,10 +28,11 @@ pub struct Report {
     pub stick_y: i32,
     /// The arm stick's vertical position, positive up.
     pub arm: i32,
-    /// The buttons that move the bucket.
-    pub bucket: servo::Buttons,
-    /// The buttons that move the claw.
-    pub claw: servo::Buttons,
+    /// The arm stick's horizontal position, positive to the right. Right dumps
+    /// the bucket.
+    pub bucket: i32,
+    /// How far the claw's triggers are pulled, positive to close.
+    pub claw: i32,
     /// The buttons that control the lights.
     pub lights: Buttons,
 }
@@ -43,10 +44,10 @@ pub struct Outputs {
     pub tracks: Tracks,
     /// Power for the arm. Positive raises it.
     pub arm: i16,
-    /// The bucket's angle in degrees.
-    pub bucket: u8,
-    /// The claw's angle in degrees.
-    pub claw: u8,
+    /// The bucket's angle, in [`UNITS_PER_DEGREE`].
+    pub bucket: u16,
+    /// The claw's angle, in [`UNITS_PER_DEGREE`].
+    pub claw: u16,
     /// Brightness of the auxiliary lights.
     pub lights: u8,
 }
@@ -54,8 +55,7 @@ pub struct Outputs {
 /// The state carried between control steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Controller {
-    /// `None` until the first report after the link comes up.
-    lights: Option<Lights>,
+    lights: Lights,
     bucket: Servo,
     claw: Servo,
 }
@@ -63,7 +63,7 @@ pub struct Controller {
 impl Default for Controller {
     fn default() -> Self {
         Self {
-            lights: None,
+            lights: Lights::default(),
             bucket: Servo::at(BUCKET_START),
             claw: Servo::at(CLAW_START),
         }
@@ -77,14 +77,15 @@ impl Controller {
     pub fn step(&mut self, now_ms: u32, report: Option<Report>) -> Outputs {
         let fresh =
             report.filter(|report| now_ms.wrapping_sub(report.received_ms) <= REPORT_TIMEOUT_MS);
-        self.lights = fresh.map(|report| {
-            self.lights
-                .unwrap_or_else(|| Lights::off(report.lights))
-                .update(report.lights)
-        });
+        self.lights = fresh.map_or_else(
+            || self.lights.off(),
+            |report| self.lights.update(report.lights),
+        );
         if let Some(report) = fresh {
-            self.bucket = self.bucket.update(report.bucket);
-            self.claw = self.claw.update(report.claw);
+            self.bucket = self
+                .bucket
+                .update(drive::secondary_power(report.bucket, report.arm).saturating_neg());
+            self.claw = self.claw.update(drive::power(report.claw).saturating_neg());
         }
         Outputs {
             tracks: fresh.map_or_else(Tracks::default, |report| {
@@ -93,7 +94,7 @@ impl Controller {
             arm: fresh.map_or(0, |report| drive::power(report.arm)),
             bucket: self.bucket.angle(),
             claw: self.claw.angle(),
-            lights: self.lights.map_or(0, Lights::brightness),
+            lights: self.lights.brightness(),
         }
     }
 }
@@ -106,18 +107,9 @@ mod tests {
     const OFF: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
         arm: 0,
-        bucket: 140,
-        claw: 150,
+        bucket: 8960,
+        claw: 9600,
         lights: 0,
-    };
-
-    const STILL: servo::Buttons = servo::Buttons {
-        raise: false,
-        lower: false,
-    };
-    const RAISE: servo::Buttons = servo::Buttons {
-        raise: true,
-        lower: false,
     };
 
     const FORWARD: Report = Report {
@@ -125,8 +117,8 @@ mod tests {
         stick_x: 0,
         stick_y: 512,
         arm: 0,
-        bucket: STILL,
-        claw: STILL,
+        bucket: 0,
+        claw: 0,
         lights: Buttons {
             toggle: false,
             brighter: false,
@@ -164,44 +156,71 @@ mod tests {
         assert_eq!(arm(60), 0);
     }
 
+    /// The bucket and claw angles after one step with `report`.
+    fn angles(report: Report) -> (u16, u16) {
+        let outputs = Controller::default().step(1000, Some(report));
+        (outputs.bucket, outputs.claw)
+    }
+
     #[test]
-    fn each_servo_follows_its_own_buttons() {
-        let angles = |report| {
-            let outputs = Controller::default().step(1000, Some(report));
-            (outputs.bucket, outputs.claw)
+    fn stick_and_trigger_travel_set_each_servos_speed() {
+        assert_eq!(angles(FORWARD), (8960, 9600));
+        assert_eq!(
+            angles(Report {
+                bucket: 512,
+                ..FORWARD
+            }),
+            (8960 - 255, 9600)
+        );
+        assert_eq!(
+            angles(Report {
+                bucket: -286,
+                ..FORWARD
+            }),
+            (8960 + 127, 9600)
+        );
+        assert_eq!(
+            angles(Report {
+                claw: 512,
+                ..FORWARD
+            }),
+            (8960, 9600 - 255)
+        );
+        assert_eq!(
+            angles(Report {
+                claw: -286,
+                ..FORWARD
+            }),
+            (8960, 9600 + 127)
+        );
+    }
+
+    #[test]
+    fn the_bucket_ignores_drift_while_the_arm_moves() {
+        let lifting = Report {
+            arm: 512,
+            bucket: 200,
+            ..FORWARD
         };
-        assert_eq!(angles(FORWARD), (140, 150));
-        assert_eq!(
-            angles(Report {
-                bucket: RAISE,
-                ..FORWARD
-            }),
-            (141, 150)
-        );
-        assert_eq!(
-            angles(Report {
-                claw: RAISE,
-                ..FORWARD
-            }),
-            (140, 151)
-        );
+        assert_eq!(angles(lifting), (8960, 9600));
+        assert_eq!(angles(Report { arm: 0, ..lifting }), (8960 - 78, 9600));
     }
 
     #[test]
     fn servos_hold_their_angles_without_a_fresh_report() {
         let mut controller = Controller::default();
-        let raising = Report {
-            bucket: RAISE,
-            claw: RAISE,
+        let moving = Report {
+            bucket: 512,
+            claw: 512,
             ..FORWARD
         };
-        controller.step(1000, Some(raising));
+        controller.step(1000, Some(moving));
         let moved = Outputs {
-            bucket: 141,
-            claw: 151,
+            bucket: 8705,
+            claw: 9345,
             ..OFF
         };
-        assert_eq!(controller.step(1251, Some(raising)), moved);
+        assert_eq!(controller.step(1251, Some(moving)), moved);
         assert_eq!(controller.step(1251, None), moved);
     }
 
@@ -264,15 +283,15 @@ mod tests {
     }
 
     fn report() -> impl Strategy<Value = Report> {
-        (any::<u32>(), any::<[i32; 3]>(), any::<[bool; 7]>()).prop_map(
-            |(received_ms, [stick_x, stick_y, arm], [toggle, brighter, dimmer, a, b, c, d])| {
+        (any::<u32>(), any::<[i32; 5]>(), any::<[bool; 3]>()).prop_map(
+            |(received_ms, [stick_x, stick_y, arm, bucket, claw], [toggle, brighter, dimmer])| {
                 Report {
                     received_ms,
                     stick_x,
                     stick_y,
                     arm,
-                    bucket: servo::Buttons { raise: a, lower: b },
-                    claw: servo::Buttons { raise: c, lower: d },
+                    bucket,
+                    claw,
                     lights: Buttons {
                         toggle,
                         brighter,

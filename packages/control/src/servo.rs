@@ -1,49 +1,46 @@
-//! A servo that moves while a button is held, and holds its angle otherwise.
+//! A servo that turns at a commanded speed and otherwise holds its angle.
 
-/// The smallest angle a servo moves to, in degrees.
-pub const MIN_ANGLE: u8 = 10;
+/// How many units of angle make a degree. At [`FULL_POWER`] a servo turns
+/// about 4 degrees per control step, or 200 degrees per second.
+///
+/// [`FULL_POWER`]: crate::drive::FULL_POWER
+pub const UNITS_PER_DEGREE: u16 = 64;
 
-/// The largest angle a servo moves to, in degrees.
-pub const MAX_ANGLE: u8 = 170;
+/// The smallest angle a servo turns to.
+pub const MIN_ANGLE: u16 = 10 * UNITS_PER_DEGREE;
 
-/// The buttons that move a servo, true while held.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Buttons {
-    /// Increases the angle.
-    pub raise: bool,
-    /// Decreases the angle.
-    pub lower: bool,
-}
+/// The largest angle a servo turns to.
+pub const MAX_ANGLE: u16 = 170 * UNITS_PER_DEGREE;
 
-/// A servo's angle.
+/// A servo's angle, in [`UNITS_PER_DEGREE`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Servo {
-    angle: u8,
+    angle: u16,
 }
 
 impl Servo {
-    /// A servo at `angle` degrees.
+    /// A servo at `angle`.
     #[must_use]
-    pub const fn at(angle: u8) -> Self {
+    pub const fn at(angle: u16) -> Self {
         Self { angle }
     }
 
-    /// The angle in degrees.
+    /// The current angle.
     #[must_use]
-    pub const fn angle(self) -> u8 {
+    pub const fn angle(self) -> u16 {
         self.angle
     }
 
-    /// The servo one control step later: one degree further if one button is
-    /// held.
+    /// The servo one control step later, turned by `speed` units within its
+    /// limits.
     #[must_use]
-    pub const fn update(self, buttons: Buttons) -> Self {
-        let angle = match (buttons.raise, buttons.lower) {
-            (true, false) if self.angle < MAX_ANGLE => self.angle.saturating_add(1),
-            (false, true) if self.angle > MIN_ANGLE => self.angle.saturating_sub(1),
-            _ => self.angle,
-        };
-        Self { angle }
+    pub fn update(self, speed: i16) -> Self {
+        Self {
+            angle: self
+                .angle
+                .saturating_add_signed(speed)
+                .clamp(MIN_ANGLE, MAX_ANGLE),
+        }
     }
 }
 
@@ -51,45 +48,21 @@ impl Servo {
 mod tests {
     use super::*;
 
-    const RAISE: Buttons = Buttons {
-        raise: true,
-        lower: false,
-    };
-    const LOWER: Buttons = Buttons {
-        raise: false,
-        lower: true,
-    };
-
-    fn moved(from: u8, buttons: Buttons) -> u8 {
-        Servo::at(from).update(buttons).angle()
+    fn turned(from: u16, speed: i16) -> u16 {
+        Servo::at(from).update(speed).angle()
     }
 
     #[test]
-    fn a_held_button_moves_one_degree_per_step() {
-        assert_eq!(moved(90, RAISE), 91);
-        assert_eq!(moved(90, LOWER), 89);
-    }
-
-    #[test]
-    fn it_holds_its_angle_with_no_button_or_both() {
-        assert_eq!(moved(90, Buttons::default()), 90);
-        assert_eq!(
-            moved(
-                90,
-                Buttons {
-                    raise: true,
-                    lower: true
-                }
-            ),
-            90
-        );
+    fn it_turns_by_its_speed() {
+        assert_eq!(turned(5000, 255), 5255);
+        assert_eq!(turned(5000, -1), 4999);
+        assert_eq!(turned(5000, 0), 5000);
     }
 
     #[test]
     fn it_stops_at_both_limits() {
-        assert_eq!(moved(169, RAISE), 170);
-        assert_eq!(moved(170, RAISE), 170);
-        assert_eq!(moved(11, LOWER), 10);
-        assert_eq!(moved(10, LOWER), 10);
+        assert_eq!(turned(10879, 255), 10880);
+        assert_eq!(turned(641, -255), 640);
+        assert_eq!(turned(100, -255), 640);
     }
 }

@@ -7,32 +7,33 @@ Firmware for an ESP32 mini skid steer driven by a DualShock 4.
 No checkout needed. Linux on x86_64 only:
 
 ```sh
-nix run github:cprussin/skid-steer#flash
+nix run 'github:cprussin/skid-steer#flash'
 ```
 
 - The first run downloads ESP-IDF, so it takes several minutes.
 - Pick a port with `-- --port /dev/ttyUSB1`.
-- See the serial log with `nix run github:cprussin/skid-steer#monitor`.
+- See the serial log with `nix run 'github:cprussin/skid-steer#monitor'`.
 
 ## Drive it
 
 Hold Share and PS until the light bar flashes to pair.
 
-| Control     | Action                     |
-| ----------- | -------------------------- |
-| Left stick  | Drive and turn             |
-| Right stick | Raise and lower the arm    |
-| R2, L2      | Move the bucket            |
-| L1, R1      | Move the claw              |
-| Circle      | Lights on or off           |
-| Triangle    | Lights brighter            |
-| Cross       | Lights dimmer              |
-| Light bar   | Battery, from green to red |
+| Control                     | Action                         |
+| --------------------------- | ------------------------------ |
+| Left stick                  | Drive and turn                 |
+| Right stick, up and down    | Raise and lower the arm        |
+| Right stick, left and right | Scoop and dump with the bucket |
+| R2, L2                      | Close and open the claw        |
+| Triangle                    | Lights on or off               |
+| D-pad, up and down          | Lights brighter or dimmer      |
+| Light bar                   | Battery, from green to red     |
+
+Sticks and triggers set the speed: the further they travel, the faster it moves.
 
 The bucket and claw move to their starting angles at power-up.
 
-When the controller disconnects or goes silent for 250 ms, the motors and lights
-turn off and the bucket and claw hold still.
+When the controller disconnects or goes silent for 250 ms, the tracks and lights
+turn off, the arm brakes, and the bucket and claw hold still.
 If the control loop hangs, the watchdog resets the chip.
 
 ## Layout
