@@ -31,7 +31,7 @@ Hold Share and PS until the light bar flashes to pair.
 Sticks and triggers set the speed: the further they travel, the faster it moves.
 
 At power-on the arm lowers, then lifts a little, then the bucket and claw move to
-their starting angles. It takes 1.6 seconds. Moving the arm ends it early.
+their starting angles. It takes 1.7 seconds. Moving the arm ends it early.
 
 When the controller disconnects or goes silent for 250 ms, the tracks and lights
 turn off, the arm brakes, and the bucket and claw hold still.
