@@ -9,7 +9,7 @@ use control::{
     battery,
     controller::{Controller, Outputs, Report},
     lights::Buttons,
-    servo,
+    servo::UNITS_PER_DEGREE,
 };
 
 /// The controller's state, as Bluepad32 reports it.
@@ -26,6 +26,12 @@ pub struct Input {
     pub axis_y: i32,
     /// The right stick, positive toward the player.
     pub axis_ry: i32,
+    /// The right stick, positive to the right.
+    pub axis_rx: i32,
+    /// How far the trigger that opens the claw is pulled, up to 1023.
+    pub open_claw: i32,
+    /// How far the trigger that closes the claw is pulled, up to 1023.
+    pub close_claw: i32,
     /// Whether a controller is connected and has reported.
     pub connected: bool,
     /// Whether the button that switches the lights is held.
@@ -34,14 +40,6 @@ pub struct Input {
     pub brighten_lights: bool,
     /// Whether the button that dims the lights is held.
     pub dim_lights: bool,
-    /// Whether the button that raises the bucket is held.
-    pub raise_bucket: bool,
-    /// Whether the button that lowers the bucket is held.
-    pub lower_bucket: bool,
-    /// Whether the button that raises the claw is held.
-    pub raise_claw: bool,
-    /// Whether the button that lowers the claw is held.
-    pub lower_claw: bool,
 }
 
 /// What to send to each output: duty cycles out of 255 for the motors and
@@ -98,14 +96,11 @@ impl Input {
                 stick_x: self.axis_x,
                 stick_y: self.axis_y.saturating_neg(),
                 arm: self.axis_ry.saturating_neg(),
-                bucket: servo::Buttons {
-                    raise: self.raise_bucket,
-                    lower: self.lower_bucket,
-                },
-                claw: servo::Buttons {
-                    raise: self.raise_claw,
-                    lower: self.lower_claw,
-                },
+                bucket: self.axis_rx,
+                claw: self
+                    .close_claw
+                    .saturating_sub(self.open_claw)
+                    .saturating_div(2),
                 lights: Buttons {
                     toggle: self.toggle_lights,
                     brighter: self.brighten_lights,
@@ -128,13 +123,20 @@ impl From<Outputs> for Duties {
             lights,
         }: Outputs,
     ) -> Self {
+        // The motor driver brakes a motor whose inputs are both on, which keeps
+        // the arm from dropping under its own weight.
+        let (arm_raise, arm_lower) = if arm == 0 {
+            (u8::MAX, u8::MAX)
+        } else {
+            (duty(arm), duty(arm.saturating_neg()))
+        };
         Self {
             left_forward: duty(tracks.left),
             left_reverse: duty(tracks.left.saturating_neg()),
             right_forward: duty(tracks.right),
             right_reverse: duty(tracks.right.saturating_neg()),
-            arm_raise: duty(arm),
-            arm_lower: duty(arm.saturating_neg()),
+            arm_raise,
+            arm_lower,
             lights,
             bucket_us: pulse_us(bucket),
             claw_us: pulse_us(claw),
@@ -148,11 +150,12 @@ const PULSE_MIN_US: u32 = 544;
 /// A servo's pulse width at 180 degrees.
 const PULSE_MAX_US: u32 = 2400;
 
-/// The pulse width that moves a servo to `angle` degrees.
-fn pulse_us(angle: u8) -> u32 {
+/// The pulse width that moves a servo to `angle`, in [`UNITS_PER_DEGREE`].
+fn pulse_us(angle: u16) -> u32 {
     u32::from(angle)
         .saturating_mul(PULSE_MAX_US - PULSE_MIN_US)
-        .saturating_div(180)
+        .checked_div(u32::from(UNITS_PER_DEGREE * 180))
+        .unwrap_or(0)
         .saturating_add(PULSE_MIN_US)
 }
 
@@ -282,72 +285,62 @@ mod tests {
     }
 
     #[test]
-    fn each_servo_button_maps_to_its_own_action() {
-        let connected = Input {
+    fn the_right_stick_tilts_the_bucket() {
+        let input = Input {
             connected: true,
+            axis_rx: 5,
             ..Input::default()
         };
-        let servos = |input: Input| {
-            let report = input.report().unwrap();
-            (report.bucket, report.claw)
+        assert_eq!(input.report().unwrap().bucket, 5);
+    }
+
+    #[test]
+    fn the_triggers_pull_the_claw_in_opposite_directions() {
+        let claw = |open_claw, close_claw| {
+            let input = Input {
+                connected: true,
+                open_claw,
+                close_claw,
+                ..Input::default()
+            };
+            input.report().unwrap().claw
         };
-        let still = servo::Buttons::default();
-        let raise = servo::Buttons {
-            raise: true,
-            ..still
-        };
-        let lower = servo::Buttons {
-            lower: true,
-            ..still
-        };
-        assert_eq!(
-            servos(Input {
-                raise_bucket: true,
-                ..connected
-            }),
-            (raise, still)
-        );
-        assert_eq!(
-            servos(Input {
-                lower_bucket: true,
-                ..connected
-            }),
-            (lower, still)
-        );
-        assert_eq!(
-            servos(Input {
-                raise_claw: true,
-                ..connected
-            }),
-            (still, raise)
-        );
-        assert_eq!(
-            servos(Input {
-                lower_claw: true,
-                ..connected
-            }),
-            (still, lower)
-        );
+        assert_eq!(claw(0, 1023), 511);
+        assert_eq!(claw(1023, 0), -511);
+        assert_eq!(claw(1023, 1023), 0);
     }
 
     const STOPPED: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
         arm: 0,
         bucket: 0,
-        claw: 180,
+        claw: 180 * UNITS_PER_DEGREE,
         lights: 0,
     };
 
     #[test]
-    fn stopped_motors_have_no_duty_and_servos_keep_their_pulses() {
+    fn stopped_tracks_have_no_duty_and_servos_keep_their_pulses() {
         assert_eq!(
             Duties::from(STOPPED),
             Duties {
+                arm_raise: 255,
+                arm_lower: 255,
                 bucket_us: 544,
                 claw_us: 2400,
                 ..Duties::default()
             }
         );
+    }
+
+    #[test]
+    fn a_still_arm_brakes_and_a_moving_one_drives() {
+        let arm = |arm| {
+            let duties = Duties::from(Outputs { arm, ..STOPPED });
+            (duties.arm_raise, duties.arm_lower)
+        };
+        assert_eq!(arm(0), (255, 255));
+        assert_eq!(arm(1), (1, 0));
+        assert_eq!(arm(-1), (0, 1));
     }
 
     #[test]
@@ -368,6 +361,7 @@ mod tests {
                 left_forward: 255,
                 right_reverse: 12,
                 arm_raise: 34,
+                arm_lower: 0,
                 lights: 50,
                 ..stopped
             }
@@ -385,6 +379,7 @@ mod tests {
             Duties {
                 left_reverse: 255,
                 right_forward: 12,
+                arm_raise: 0,
                 arm_lower: 34,
                 ..stopped
             }

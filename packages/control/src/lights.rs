@@ -1,58 +1,83 @@
-//! The auxiliary lights' brightness, stepped by button presses.
+//! The auxiliary lights: one button switches them, two fade them.
 
-/// How much one press of brighter or dimmer changes the brightness.
-pub const STEP: u8 = 50;
+/// How much a held button fades the lights each control step. A full fade takes
+/// about 1.7 seconds.
+pub const FADE_STEP: u8 = 3;
+
+/// The dimmest the lights fade to. Only the toggle turns them off.
+pub const MIN_BRIGHTNESS: u8 = 15;
 
 /// The buttons that control the lights, true while held.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Buttons {
-    /// Switches between off and full brightness.
+    /// Switches the lights on, at their last brightness, or off.
     pub toggle: bool,
-    /// Raises the brightness by [`STEP`].
+    /// Fades the lights up while held. Turns them on dim if they are off.
     pub brighter: bool,
-    /// Lowers the brightness by [`STEP`].
+    /// Fades the lights down while held.
     pub dimmer: bool,
 }
 
-/// The lights' brightness, and the buttons held at the last update.
+/// The lights, and the buttons held at the last update.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lights {
-    brightness: u8,
+    on: bool,
+    /// The brightness while on.
+    level: u8,
     held: Buttons,
 }
 
-impl Lights {
-    /// Lights that are off. Buttons in `held` do nothing until released and
-    /// pressed again.
-    #[must_use]
-    pub const fn off(held: Buttons) -> Self {
+impl Default for Lights {
+    /// Lights that are off, and turn on at full brightness.
+    fn default() -> Self {
         Self {
-            brightness: 0,
-            held,
+            on: false,
+            level: u8::MAX,
+            held: Buttons::default(),
         }
     }
+}
 
+impl Lights {
     /// The current brightness.
     #[must_use]
     pub const fn brightness(self) -> u8 {
-        self.brightness
+        if self.on { self.level } else { 0 }
     }
 
-    /// The lights after `buttons` are read. Each press acts once, however long
-    /// it is held.
+    /// The lights turned off. They stay off until a button is released and
+    /// pressed again.
     #[must_use]
-    pub const fn update(self, buttons: Buttons) -> Self {
-        let brightness = if buttons.toggle && !self.held.toggle {
-            if self.brightness == 0 { u8::MAX } else { 0 }
+    pub const fn off(self) -> Self {
+        Self {
+            on: false,
+            level: self.level,
+            held: Buttons {
+                toggle: true,
+                brighter: true,
+                dimmer: true,
+            },
+        }
+    }
+
+    /// The lights one control step later, after `buttons` are read.
+    #[must_use]
+    pub fn update(self, buttons: Buttons) -> Self {
+        let (on, level) = if buttons.toggle && !self.held.toggle {
+            (!self.on, self.level)
+        } else if self.on && buttons.brighter {
+            (true, self.level.saturating_add(FADE_STEP))
+        } else if self.on && buttons.dimmer {
+            let level = self.level.saturating_sub(FADE_STEP);
+            (true, level.max(MIN_BRIGHTNESS))
         } else if buttons.brighter && !self.held.brighter {
-            self.brightness.saturating_add(STEP)
-        } else if buttons.dimmer && !self.held.dimmer {
-            self.brightness.saturating_sub(STEP)
+            (true, MIN_BRIGHTNESS)
         } else {
-            self.brightness
+            (self.on, self.level)
         };
         Self {
-            brightness,
+            on,
+            level,
             held: buttons,
         }
     }
@@ -80,57 +105,72 @@ mod tests {
         ..NONE
     };
 
-    /// The brightness after each button is pressed and released in turn.
-    fn press(buttons: &[Buttons]) -> u8 {
-        buttons
-            .iter()
-            .fold(Lights::off(NONE), |lights, &button| {
-                lights.update(button).update(NONE)
-            })
-            .brightness()
+    fn hold(lights: Lights, buttons: Buttons, steps: usize) -> Lights {
+        (0..steps).fold(lights, |lights, _| lights.update(buttons))
     }
 
-    #[test]
-    fn lights_start_off() {
-        assert_eq!(press(&[]), 0);
+    fn press(lights: Lights, buttons: Buttons) -> Lights {
+        lights.update(buttons).update(NONE)
+    }
+
+    fn on() -> Lights {
+        press(Lights::default(), TOGGLE)
     }
 
     #[test]
     fn toggle_switches_between_off_and_full() {
-        assert_eq!(press(&[TOGGLE]), 255);
-        assert_eq!(press(&[TOGGLE, TOGGLE]), 0);
+        assert_eq!(Lights::default().brightness(), 0);
+        assert_eq!(on().brightness(), 255);
+        assert_eq!(press(on(), TOGGLE).brightness(), 0);
     }
 
     #[test]
-    fn toggle_turns_dimmed_lights_off() {
-        assert_eq!(press(&[BRIGHTER, TOGGLE]), 0);
+    fn holding_toggle_switches_once() {
+        assert_eq!(hold(Lights::default(), TOGGLE, 5).brightness(), 255);
     }
 
     #[test]
-    fn brighter_and_dimmer_step_the_brightness() {
-        assert_eq!(press(&[BRIGHTER, BRIGHTER]), 100);
-        assert_eq!(press(&[BRIGHTER, BRIGHTER, DIMMER]), 50);
+    fn holding_a_fade_button_keeps_fading() {
+        let dimmed = hold(on(), DIMMER, 20);
+        assert_eq!(dimmed.brightness(), 195);
+        assert_eq!(hold(dimmed, BRIGHTER, 10).brightness(), 225);
+        assert_eq!(dimmed.update(NONE).brightness(), 195);
     }
 
     #[test]
-    fn brightness_stops_at_both_ends() {
-        assert_eq!(press(&[TOGGLE, BRIGHTER]), 255);
-        assert_eq!(press(&[DIMMER]), 0);
+    fn fading_stops_at_full_and_before_dark() {
+        assert_eq!(hold(on(), BRIGHTER, 2).brightness(), 255);
+        assert_eq!(hold(on(), DIMMER, 200).brightness(), 15);
     }
 
     #[test]
-    fn holding_a_button_acts_once() {
-        for (button, brightness) in [(TOGGLE, 255), (BRIGHTER, 50)] {
-            let once = Lights::off(NONE).update(button);
-            assert_eq!(once.brightness(), brightness);
-            assert_eq!(once.update(button), once);
+    fn toggle_restores_the_last_brightness() {
+        let dimmed = hold(on(), DIMMER, 20).update(NONE);
+        let off = press(dimmed, TOGGLE);
+        assert_eq!(off.brightness(), 0);
+        assert_eq!(press(off, TOGGLE).brightness(), 195);
+    }
+
+    #[test]
+    fn brighter_fades_up_from_dark() {
+        assert_eq!(Lights::default().update(BRIGHTER).brightness(), 15);
+        assert_eq!(hold(Lights::default(), BRIGHTER, 3).brightness(), 21);
+    }
+
+    #[test]
+    fn dimmer_leaves_dark_lights_alone() {
+        let lights = hold(Lights::default(), DIMMER, 5).update(NONE);
+        assert_eq!(lights.brightness(), 0);
+        assert_eq!(press(lights, TOGGLE).brightness(), 255);
+    }
+
+    #[test]
+    fn turned_off_lights_ignore_held_buttons_and_keep_their_brightness() {
+        let dimmed = hold(on(), DIMMER, 20);
+        for button in [TOGGLE, BRIGHTER] {
+            assert_eq!(hold(dimmed.off(), button, 5).brightness(), 0);
         }
-        let full = Lights::off(NONE).update(TOGGLE);
-        assert_eq!(full.update(DIMMER).update(DIMMER).brightness(), 205);
-    }
-
-    #[test]
-    fn a_button_already_held_at_the_start_does_nothing() {
-        assert_eq!(Lights::off(TOGGLE).update(TOGGLE).brightness(), 0);
+        let released = dimmed.off().update(NONE);
+        assert_eq!(released.update(TOGGLE).brightness(), 195);
     }
 }

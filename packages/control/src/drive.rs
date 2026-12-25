@@ -7,9 +7,6 @@ pub const DEAD_ZONE: i32 = 60;
 /// The furthest a controller axis travels from center.
 pub const AXIS_MAX: i32 = 512;
 
-/// Stick travel from the edge of the dead zone to full deflection.
-const TRAVEL: i32 = AXIS_MAX - DEAD_ZONE;
-
 /// A motor at full power.
 pub const FULL_POWER: i16 = 255;
 
@@ -57,14 +54,30 @@ impl Tracks {
 /// the edge of the dead zone.
 #[must_use]
 pub fn power(axis: i32) -> i16 {
+    power_beyond(DEAD_ZONE, axis)
+}
+
+/// Like [`power`], for an axis that should ignore accidental movement while
+/// `other`, the same stick's other axis, is in use. The dead zone grows to half
+/// of `other`'s travel, so only a clear diagonal moves both.
+#[must_use]
+pub fn secondary_power(axis: i32, other: i32) -> i16 {
+    let half_other = other.saturating_abs().min(AXIS_MAX).saturating_div(2);
+    power_beyond(half_other.max(DEAD_ZONE), axis)
+}
+
+/// Scales an axis to power that starts at 0 at the edge of `dead_zone`, which
+/// must be less than [`AXIS_MAX`].
+fn power_beyond(dead_zone: i32, axis: i32) -> i16 {
     let past_dead_zone = axis
         .saturating_abs()
         .min(AXIS_MAX)
-        .saturating_sub(DEAD_ZONE)
+        .saturating_sub(dead_zone)
         .max(0);
     let scaled = past_dead_zone
         .saturating_mul(i32::from(FULL_POWER))
-        .saturating_div(TRAVEL)
+        .checked_div(AXIS_MAX.saturating_sub(dead_zone))
+        .unwrap_or(0)
         .saturating_mul(axis.signum());
     #[expect(
         clippy::as_conversions,
@@ -84,6 +97,26 @@ mod tests {
     fn drive(x: i32, y: i32) -> (i16, i16) {
         let Tracks { left, right } = Tracks::from_stick(x, y);
         (left, right)
+    }
+
+    #[test]
+    fn a_secondary_axis_matches_a_primary_one_while_the_other_is_idle() {
+        for axis in RANGE {
+            assert_eq!(secondary_power(axis, 0), power(axis));
+            assert_eq!(secondary_power(axis, -120), power(axis));
+        }
+    }
+
+    #[test]
+    fn a_secondary_axis_ignores_drift_while_the_other_moves() {
+        for other in [512, -512, i32::MIN] {
+            assert_eq!(secondary_power(256, other), 0);
+            assert_eq!(secondary_power(-256, other), 0);
+            assert_eq!(secondary_power(384, other), 127);
+            assert_eq!(secondary_power(-512, other), -255);
+        }
+        assert_eq!(secondary_power(150, 300), 0);
+        assert_eq!(secondary_power(153, 300), 2);
     }
 
     #[test]
