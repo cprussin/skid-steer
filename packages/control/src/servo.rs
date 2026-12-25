@@ -1,9 +1,6 @@
 //! A servo that turns at a commanded speed and otherwise holds its angle.
 
-/// How many units of angle make a degree. At [`FULL_POWER`] a servo turns
-/// about 4 degrees per control step, or 200 degrees per second.
-///
-/// [`FULL_POWER`]: crate::drive::FULL_POWER
+/// How many units of angle make a degree.
 pub const UNITS_PER_DEGREE: u16 = 64;
 
 /// The smallest angle a servo turns to.
@@ -31,14 +28,21 @@ impl Servo {
         self.angle
     }
 
-    /// The servo one control step later, turned by `speed` units within its
-    /// limits.
+    /// The servo one control step later, turned within its limits.
+    ///
+    /// Speed rises with the square of `power`, for fine control at light
+    /// pressure. At [`FULL_POWER`] it is about 400 degrees per second.
     #[must_use]
-    pub fn update(self, speed: i16) -> Self {
+    pub fn update(self, power: i16) -> Self {
+        let power = i32::from(power);
+        let units = power
+            .saturating_mul(power.saturating_abs())
+            .saturating_mul(2)
+            .saturating_div(255);
         Self {
             angle: self
                 .angle
-                .saturating_add_signed(speed)
+                .saturating_add_signed(i16::try_from(units).unwrap_or(0))
                 .clamp(MIN_ANGLE, MAX_ANGLE),
         }
     }
@@ -53,10 +57,17 @@ mod tests {
     }
 
     #[test]
-    fn it_turns_by_its_speed() {
-        assert_eq!(turned(5000, 255), 5255);
-        assert_eq!(turned(5000, -1), 4999);
+    fn it_turns_at_full_speed_in_both_directions() {
+        assert_eq!(turned(5000, 255), 5510);
+        assert_eq!(turned(5000, -255), 4490);
         assert_eq!(turned(5000, 0), 5000);
+    }
+
+    #[test]
+    fn light_pressure_turns_it_slowly() {
+        assert_eq!(turned(5000, 128), 5128);
+        assert_eq!(turned(5000, -64), 4968);
+        assert_eq!(turned(5000, 16), 5002);
     }
 
     #[test]

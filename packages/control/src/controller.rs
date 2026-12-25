@@ -12,9 +12,22 @@ pub const BUCKET_START: u16 = 140 * UNITS_PER_DEGREE;
 /// The claw's angle at power-up.
 pub const CLAW_START: u16 = 150 * UNITS_PER_DEGREE;
 
-/// How many control steps the arm lifts for at power-on: half a second. Nothing
-/// senses its position, so this sets how high it goes.
-pub const LIFT_STEPS: u8 = 25;
+/// How many control steps the arm is driven down for at power-on. Nothing senses
+/// its position, so it starts from the bottom to end at a known height.
+pub const LOWER_STEPS: u8 = 38;
+
+/// How many control steps the arm then falls freely for.
+pub const FALL_STEPS: u8 = 25;
+
+/// How many control steps the arm then lifts for, which sets its height.
+pub const LIFT_STEPS: u8 = 12;
+
+/// How many control steps are left once the arm starts to fall.
+const FALL_THEN_LIFT_STEPS: u8 = FALL_STEPS + LIFT_STEPS;
+
+/// Power for lowering the arm at power-on. Gentle, because the arm may already
+/// be at the bottom.
+const LOWER_POWER: i16 = -128;
 
 /// How old the latest report may be before the skid steer stops. A `DualShock`
 /// 4 reports continuously, even when nothing changes.
@@ -46,8 +59,9 @@ pub struct Report {
 pub struct Outputs {
     /// Power for the two tracks.
     pub tracks: Tracks,
-    /// Power for the arm. Positive raises it.
-    pub arm: i16,
+    /// Power for the arm, where positive raises it and 0 brakes it, or `None`
+    /// to let it fall.
+    pub arm: Option<i16>,
     /// The bucket's angle, in [`UNITS_PER_DEGREE`], or `None` to leave it
     /// unpowered.
     pub bucket: Option<u16>,
@@ -61,8 +75,8 @@ pub struct Outputs {
 /// The state carried between control steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Controller {
-    /// Control steps left in the power-on lift.
-    lift_steps: u8,
+    /// Control steps left in the power-on reset.
+    reset_steps: u8,
     lights: Lights,
     bucket: Servo,
     claw: Servo,
@@ -71,7 +85,7 @@ pub struct Controller {
 impl Default for Controller {
     fn default() -> Self {
         Self {
-            lift_steps: 0,
+            reset_steps: 0,
             lights: Lights::default(),
             bucket: Servo::at(BUCKET_START),
             claw: Servo::at(CLAW_START),
@@ -80,26 +94,36 @@ impl Default for Controller {
 }
 
 impl Controller {
-    /// A controller that first lifts the arm, so the bucket clears the floor
-    /// before it moves to its starting angle. Moving the arm ends the lift.
+    /// A controller that first lowers the arm and lifts it to its starting
+    /// height, so the bucket clears the floor before it moves to its starting
+    /// angle. Moving the arm ends the reset.
     #[must_use]
-    pub fn lifting() -> Self {
+    pub fn resetting() -> Self {
         Self {
-            lift_steps: LIFT_STEPS,
+            reset_steps: LOWER_STEPS + FALL_THEN_LIFT_STEPS,
             ..Self::default()
         }
     }
 
     /// Computes the outputs at `now_ms`. `report` is `None` while no
     /// controller is connected. Without a fresh report the motors and lights are
-    /// off, except for the power-on lift, and the servos hold their angles.
+    /// off, except for the power-on reset, and the servos hold their angles.
     pub fn step(&mut self, now_ms: u32, report: Option<Report>) -> Outputs {
         let fresh =
             report.filter(|report| now_ms.wrapping_sub(report.received_ms) <= REPORT_TIMEOUT_MS);
         let stick = fresh.map_or(0, |report| drive::power(report.arm));
-        let lifting = self.lift_steps > 0 && stick == 0;
-        self.lift_steps = if lifting {
-            self.lift_steps.saturating_sub(1)
+        let resetting = self.reset_steps > 0 && stick == 0;
+        let arm = if !resetting {
+            Some(stick)
+        } else if self.reset_steps > FALL_THEN_LIFT_STEPS {
+            Some(LOWER_POWER)
+        } else if self.reset_steps > LIFT_STEPS {
+            None
+        } else {
+            Some(drive::FULL_POWER)
+        };
+        self.reset_steps = if resetting {
+            self.reset_steps.saturating_sub(1)
         } else {
             0
         };
@@ -117,9 +141,9 @@ impl Controller {
             tracks: fresh.map_or_else(Tracks::default, |report| {
                 Tracks::from_stick(report.stick_x, report.stick_y)
             }),
-            arm: if lifting { drive::FULL_POWER } else { stick },
-            bucket: (!lifting).then_some(self.bucket.angle()),
-            claw: (!lifting).then_some(self.claw.angle()),
+            arm,
+            bucket: (!resetting).then_some(self.bucket.angle()),
+            claw: (!resetting).then_some(self.claw.angle()),
             lights: self.lights.brightness(),
         }
     }
@@ -132,7 +156,7 @@ mod tests {
 
     const OFF: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
-        arm: 0,
+        arm: Some(0),
         bucket: Some(8960),
         claw: Some(9600),
         lights: 0,
@@ -177,9 +201,9 @@ mod tests {
                 .step(1000, Some(Report { arm, ..FORWARD }))
                 .arm
         };
-        assert_eq!(arm(512), 255);
-        assert_eq!(arm(-512), -255);
-        assert_eq!(arm(60), 0);
+        assert_eq!(arm(512), Some(255));
+        assert_eq!(arm(-512), Some(-255));
+        assert_eq!(arm(60), Some(0));
     }
 
     /// The bucket and claw angles after one step with `report`.
@@ -196,28 +220,28 @@ mod tests {
                 bucket: 512,
                 ..FORWARD
             }),
-            (8960 - 255, 9600)
+            (8960 - 510, 9600)
         );
         assert_eq!(
             angles(Report {
                 bucket: -286,
                 ..FORWARD
             }),
-            (8960 + 127, 9600)
+            (8960 + 126, 9600)
         );
         assert_eq!(
             angles(Report {
                 claw: 512,
                 ..FORWARD
             }),
-            (8960, 9600 - 255)
+            (8960, 9600 - 510)
         );
         assert_eq!(
             angles(Report {
                 claw: -286,
                 ..FORWARD
             }),
-            (8960, 9600 + 127)
+            (8960, 9600 + 126)
         );
     }
 
@@ -229,7 +253,7 @@ mod tests {
             ..FORWARD
         };
         assert_eq!(angles(lifting), (8960, 9600));
-        assert_eq!(angles(Report { arm: 0, ..lifting }), (8960 - 78, 9600));
+        assert_eq!(angles(Report { arm: 0, ..lifting }), (8960 - 47, 9600));
     }
 
     #[test]
@@ -242,42 +266,47 @@ mod tests {
         };
         controller.step(1000, Some(moving));
         let moved = Outputs {
-            bucket: Some(8705),
-            claw: Some(9345),
+            bucket: Some(8450),
+            claw: Some(9090),
             ..OFF
         };
         assert_eq!(controller.step(1251, Some(moving)), moved);
         assert_eq!(controller.step(1251, None), moved);
     }
 
-    const LIFTING: Outputs = Outputs {
-        arm: 255,
-        bucket: None,
-        claw: None,
-        ..OFF
-    };
+    /// The outputs while the arm resets.
+    fn resetting(arm: Option<i16>) -> Outputs {
+        Outputs {
+            arm,
+            bucket: None,
+            claw: None,
+            ..OFF
+        }
+    }
 
     #[test]
-    fn at_power_on_the_arm_lifts_before_the_servos_move() {
-        let mut controller = Controller::lifting();
-        for _ in 0..25 {
-            assert_eq!(controller.step(0, None), LIFTING);
+    fn at_power_on_the_arm_lowers_falls_and_lifts_before_the_servos_move() {
+        let mut controller = Controller::resetting();
+        for (steps, arm) in [(38, Some(-128)), (25, None), (12, Some(255))] {
+            for _ in 0..steps {
+                assert_eq!(controller.step(0, None), resetting(arm));
+            }
         }
         assert_eq!(controller.step(0, None), OFF);
         assert_eq!(controller.step(0, None), OFF);
     }
 
     #[test]
-    fn moving_the_arm_ends_the_lift() {
-        let mut controller = Controller::lifting();
-        let lowering = Report {
-            arm: -512,
+    fn moving_the_arm_ends_the_reset() {
+        let mut controller = Controller::resetting();
+        let raising = Report {
+            arm: 512,
             ..FORWARD
         };
-        assert_eq!(controller.step(1000, Some(FORWARD)).arm, 255);
-        assert_eq!(controller.step(1251, Some(lowering)), LIFTING);
-        let outputs = controller.step(1000, Some(lowering));
-        assert_eq!((outputs.arm, outputs.bucket), (-255, Some(8960)));
+        assert_eq!(controller.step(1000, Some(FORWARD)).arm, Some(-128));
+        assert_eq!(controller.step(1251, Some(raising)), resetting(Some(-128)));
+        let outputs = controller.step(1000, Some(raising));
+        assert_eq!((outputs.arm, outputs.bucket), (Some(255), Some(8960)));
         assert_eq!(controller.step(1000, None), OFF);
     }
 

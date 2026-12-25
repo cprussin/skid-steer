@@ -28,7 +28,7 @@ static void control_task(void* argument) {
         .read_input = gamepad_read,
         .set_duties = outputs_set,
     };
-    // A crash must not move the arm, or a crash loop would keep lifting it.
+    // A crash must not move the arm, or a crash loop would keep moving it.
     run_control_loop(&hardware, esp_reset_reason() == ESP_RST_POWERON);
 }
 

@@ -125,10 +125,10 @@ impl From<Outputs> for Duties {
     ) -> Self {
         // The motor driver brakes a motor whose inputs are both on, which keeps
         // the arm from dropping under its own weight.
-        let (arm_raise, arm_lower) = if arm == 0 {
-            (u8::MAX, u8::MAX)
-        } else {
-            (duty(arm), duty(arm.saturating_neg()))
+        let (arm_raise, arm_lower) = match arm {
+            None => (0, 0),
+            Some(0) => (u8::MAX, u8::MAX),
+            Some(power) => (duty(power), duty(power.saturating_neg())),
         };
         Self {
             left_forward: duty(tracks.left),
@@ -182,11 +182,12 @@ pub struct Hardware {
     pub set_duties: extern "C" fn(&Duties),
 }
 
-/// Runs the skid steer. `lift_arm` raises the arm first. Never returns.
+/// Runs the skid steer. `reset_arm` first moves the arm to its starting
+/// height. Never returns.
 #[unsafe(no_mangle)]
-pub extern "C" fn run_control_loop(hardware: &Hardware, lift_arm: bool) -> ! {
-    let mut controller = if lift_arm {
-        Controller::lifting()
+pub extern "C" fn run_control_loop(hardware: &Hardware, reset_arm: bool) -> ! {
+    let mut controller = if reset_arm {
+        Controller::resetting()
     } else {
         Controller::default()
     };
@@ -316,7 +317,7 @@ mod tests {
 
     const STOPPED: Outputs = Outputs {
         tracks: Tracks { left: 0, right: 0 },
-        arm: 0,
+        arm: Some(0),
         bucket: Some(0),
         claw: Some(180 * UNITS_PER_DEGREE),
         lights: 0,
@@ -347,14 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn a_still_arm_brakes_and_a_moving_one_drives() {
+    fn a_still_arm_brakes_and_an_unpowered_one_falls() {
         let arm = |arm| {
             let duties = Duties::from(Outputs { arm, ..STOPPED });
             (duties.arm_raise, duties.arm_lower)
         };
-        assert_eq!(arm(0), (255, 255));
-        assert_eq!(arm(1), (1, 0));
-        assert_eq!(arm(-1), (0, 1));
+        assert_eq!(arm(Some(0)), (255, 255));
+        assert_eq!(arm(Some(1)), (1, 0));
+        assert_eq!(arm(Some(-1)), (0, 1));
+        assert_eq!(arm(None), (0, 0));
     }
 
     #[test]
@@ -367,7 +369,7 @@ mod tests {
         assert_eq!(
             Duties::from(Outputs {
                 tracks,
-                arm: 34,
+                arm: Some(34),
                 lights: 50,
                 ..STOPPED
             }),
@@ -387,7 +389,7 @@ mod tests {
         assert_eq!(
             Duties::from(Outputs {
                 tracks,
-                arm: -34,
+                arm: Some(-34),
                 ..STOPPED
             }),
             Duties {
